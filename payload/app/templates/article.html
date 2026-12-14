@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head_extra.html" %}
+<title>{{ a.title }}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-next="{{ next_link }}" data-prev="{{ prev_link }}" data-edition="{{ edition_date }}" data-slug="{{ a.slug }}">
+<header class="masthead">
+  <h1><a href="index.html">{{ paper_name }}</a></h1>
+  <div class="masthead-sub">{{ date_display }} · {{ time_display }} Uhr</div>
+</header>
+{% if rubric_nav %}
+<nav class="rubrik-nav">
+  {% for cat, link in rubric_nav %}<a href="{{ link }}"{% if cat == a.category %} class="active"{% endif %}>{{ cat }}</a>{% endfor %}
+</nav>
+{% endif %}
+
+<main>
+  <div class="article-header">
+    <span class="kicker">{{ a.category }}</span>
+    {% if not a.full_text %}<span class="badge-short">Kurzmeldung – kein Volltext verfügbar</span>{% endif %}
+    <h1>{{ a.title }}</h1>
+    <div class="byline">{{ a.publisher or a.source }}{% if a.author %} · {{ a.author }}{% endif %} · <a href="{{ a.link }}">Original lesen</a></div>
+  </div>
+
+  {% if a.image %}<img class="article-image" src="{{ a.image }}" alt="">{% endif %}
+
+  <div class="article-body">
+    {% for p in a.paragraphs %}
+    <p>{{ p }}</p>
+    {% endfor %}
+  </div>
+
+  <div class="article-nav">
+    <a href="{{ prev_link }}">← Zurück</a>
+    <span class="page-indicator">Seite {{ page_num }} / {{ total_pages }}</span>
+    <a href="{{ next_link }}">Weiter →</a>
+  </div>
+  <p class="swipe-hint">Wischen zum Blättern</p>
+</main>
+{% include "_reader_controls.html" %}
+<script src="/static/swipe.js" defer></script>
+<script src="/static/read.js" defer></script>
+</body>
+</html>

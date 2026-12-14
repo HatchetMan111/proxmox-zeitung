@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head_extra.html" %}
+<title>{{ paper_name }} – {{ date_display }}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-next="{{ lead.slug }}.html" data-edition="{{ edition_date }}">
+<header class="masthead">
+  <h1>{{ paper_name }}</h1>
+  <div class="masthead-sub">{{ date_display }} · {{ time_display }} Uhr · automatisch erstellte Ausgabe</div>
+</header>
+{% if rubric_nav %}
+<nav class="rubrik-nav">
+  {% for cat, link in rubric_nav %}<a href="{{ link }}">{{ cat }}</a>{% endfor %}
+</nav>
+{% endif %}
+
+<main>
+  <article class="lead" data-slug="{{ lead.slug }}">
+    {% if lead.image %}<img src="{{ lead.image }}" alt="">{% endif %}
+    <span class="kicker">{{ lead.category }}{% if not lead.full_text %} · Kurzmeldung{% endif %}</span>
+    <h2><a href="{{ lead.slug }}.html">{{ lead.title }}</a></h2>
+    <p class="excerpt{% if not lead.image %} drop-cap{% endif %}">{{ lead.excerpt }}</p>
+    <a class="readmore" href="{{ lead.slug }}.html">Weiterlesen →</a>
+  </article>
+
+  {% for cat, arts in sections %}
+  <section class="rubrik-section">
+    <h2 class="rubrik-title">{{ cat }}</h2>
+    <div class="teaser-grid">
+      {% for t in arts %}
+      <article class="teaser" data-slug="{{ t.slug }}">
+        {% if t.image %}<img src="{{ t.image }}" alt="">{% endif %}
+        {% if not t.full_text %}
+        <span class="badge-short">Kurzmeldung</span>
+        <h3><a href="{{ t.slug }}.html">{{ t.title }}</a></h3>
+        <p class="excerpt teaser-source">{{ t.publisher or t.source }}</p>
+        {% else %}
+        <h3><a href="{{ t.slug }}.html">{{ t.title }}</a></h3>
+        <p class="excerpt">{{ t.excerpt }}</p>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</main>
+
+<footer>
+  <a href="/">Zur Verwaltung</a> · <a href="/archiv">Archiv</a> · <a href="zeitung.pdf">PDF-Ausgabe</a>
+  <p class="swipe-hint">← Zum Lesen nach links wischen</p>
+</footer>
+{% include "_reader_controls.html" %}
+<script src="/static/swipe.js" defer></script>
+<script src="/static/read.js" defer></script>
+</body>
+</html>

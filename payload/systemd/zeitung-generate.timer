@@ -1,0 +1,10 @@
+[Unit]
+Description=Taegliche Zeitungserstellung um 05:30 Uhr (mit Wiederholung um 08:00 Uhr bei Totalausfall)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+OnCalendar=*-*-* 08:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

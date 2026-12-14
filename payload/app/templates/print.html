@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>{{ paper_name }} – {{ date_display }}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Georgia, "Times New Roman", serif; color: #1a1a1a; font-size: 11pt; line-height: 1.45; }
+  .masthead { text-align: center; border-bottom: 3px double #1a1a1a; padding-bottom: 8pt; margin-bottom: 16pt; }
+  .masthead h1 { font-size: 30pt; font-weight: normal; margin: 0; }
+  .masthead-sub { font-family: Arial, sans-serif; font-size: 9pt; text-transform: uppercase; letter-spacing: 1px; color: #555; }
+  .kicker { display: block; font-family: Arial, sans-serif; font-size: 8pt; text-transform: uppercase; letter-spacing: 1px; color: #7a1f1f; margin-bottom: 4pt; }
+  .lead img { width: 100%; height: auto; margin-bottom: 8pt; }
+  .lead h2 { font-size: 22pt; line-height: 1.15; margin: 0 0 6pt; }
+  .lead .article-body { margin-top: 8pt; }
+  .toc { margin-top: 18pt; border-top: 1pt solid #1a1a1a; padding-top: 8pt; font-family: Arial, sans-serif; font-size: 9.5pt; }
+  .toc-title { text-transform: uppercase; letter-spacing: 1px; color: #7a1f1f; margin-bottom: 4pt; }
+  .toc ul { margin: 0; padding-left: 16pt; columns: 2; }
+  .rubrik-page { break-before: page; }
+  .rubrik-title { font-size: 20pt; font-weight: normal; border-bottom: 3px double #1a1a1a; padding-bottom: 6pt; margin: 0 0 14pt; }
+  .article-block { margin-bottom: 18pt; }
+  .article-block + .article-block { border-top: 1pt solid #ccc; padding-top: 14pt; }
+  .article-block h3 { font-size: 15pt; margin: 0 0 4pt; }
+  .byline { font-family: Arial, sans-serif; font-size: 8pt; color: #555; margin-bottom: 6pt; }
+  .article-image { width: 100%; height: auto; margin-bottom: 8pt; }
+  .article-body { columns: 2; column-gap: 14pt; text-align: justify; font-size: 10.5pt; }
+  .article-body p { margin: 0 0 8pt; }
+</style>
+</head>
+<body>
+  <div class="masthead">
+    <h1>{{ paper_name }}</h1>
+    <div class="masthead-sub">{{ date_display }} · {{ time_display }} Uhr · automatisch erstellte Ausgabe</div>
+  </div>
+
+  <div class="lead">
+    {% if lead.image %}<img src="{{ lead.image }}" alt="">{% endif %}
+    <span class="kicker">{{ lead.category }}</span>
+    <h2>{{ lead.title }}</h2>
+    <div class="article-body">
+      {% for p in lead.paragraphs %}<p>{{ p }}</p>{% endfor %}
+    </div>
+  </div>
+
+  {% if sections %}
+  <div class="toc">
+    <div class="toc-title">In dieser Ausgabe</div>
+    <ul>
+      {% for cat, arts in sections %}
+      <li>{{ cat }} ({{ arts|length }})</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% for cat, arts in sections %}
+  <div class="rubrik-page">
+    <h2 class="rubrik-title">{{ cat }}</h2>
+    {% for a in arts %}
+    <div class="article-block">
+      <h3>{{ a.title }}</h3>
+      <div class="byline">{{ a.publisher or a.source }}{% if a.author %} · {{ a.author }}{% endif %}</div>
+      {% if a.image %}<img class="article-image" src="{{ a.image }}" alt="">{% endif %}
+      <div class="article-body">
+        {% for p in a.paragraphs %}<p>{{ p }}</p>{% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</body>
+</html>

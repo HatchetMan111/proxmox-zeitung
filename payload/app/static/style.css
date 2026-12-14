@@ -1,0 +1,353 @@
+:root {
+  --ink: #1a1a1a;
+  --ink-light: #555;
+  --rule: #1a1a1a;
+  --paper: #fdfdfb;
+  --bg: #e9e7e1;
+  --accent: #7a1f1f;
+  --nav-bg: #1a1a1a;
+  --nav-fg: #eee;
+  --font-scale: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #e8e6e1;
+    --ink-light: #a8a49c;
+    --rule: #3a3835;
+    --paper: #211f1c;
+    --bg: #141312;
+    --accent: #e0776b;
+    --nav-bg: #000;
+    --nav-fg: #ddd;
+  }
+}
+
+[data-theme="dark"] {
+  --ink: #e8e6e1;
+  --ink-light: #a8a49c;
+  --rule: #3a3835;
+  --paper: #211f1c;
+  --bg: #141312;
+  --accent: #e0776b;
+  --nav-bg: #000;
+  --nav-fg: #ddd;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.5;
+}
+
+.masthead {
+  background: var(--paper);
+  text-align: center;
+  padding: 24px 16px 12px;
+  border-bottom: 4px double var(--rule);
+}
+
+.masthead h1 {
+  margin: 0;
+  font-size: clamp(32px, 6vw, 52px);
+  letter-spacing: 1px;
+  font-weight: 400;
+}
+
+.masthead-sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-light);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.rubrik-nav {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--nav-bg);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 8px;
+}
+
+.rubrik-nav a {
+  color: var(--nav-fg);
+  text-decoration: none;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 10px 14px;
+  white-space: nowrap;
+}
+
+.rubrik-nav a:hover,
+.rubrik-nav a.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+main {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px 16px 60px;
+  background: var(--paper);
+}
+
+.kicker {
+  display: inline-block;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--accent);
+  font-family: Arial, sans-serif;
+  margin-bottom: 6px;
+}
+
+.badge-short {
+  display: block;
+  font-size: 11px;
+  font-family: Arial, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #a87c00;
+  margin-bottom: 6px;
+}
+
+.teaser-source {
+  font-size: 13px;
+  font-style: italic;
+}
+
+.lead {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 24px;
+  margin-bottom: 24px;
+}
+
+.lead img {
+  width: 100%;
+  max-height: 420px;
+  object-fit: cover;
+  display: block;
+  margin-bottom: 14px;
+}
+
+.lead h2 {
+  font-size: clamp(26px, 4vw, 40px);
+  margin: 0 0 10px;
+  line-height: 1.15;
+}
+
+.lead h2 a, h3 a, h1 a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.excerpt {
+  color: var(--ink-light);
+  font-size: calc(17px * var(--font-scale));
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.excerpt.drop-cap::first-letter {
+  float: left;
+  font-size: 54px;
+  line-height: 44px;
+  padding: 4px 8px 0 0;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.readmore {
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.rubrik-section {
+  margin-top: 36px;
+}
+
+.rubrik-title {
+  font-size: 22px;
+  font-weight: 400;
+  border-bottom: 2px solid var(--rule);
+  padding-bottom: 6px;
+  margin: 0 0 16px;
+}
+
+.teaser-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 24px;
+}
+
+.teaser {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+
+.teaser img {
+  width: 100%;
+  height: 140px;
+  object-fit: cover;
+  margin-bottom: 8px;
+}
+
+.teaser h3 {
+  font-size: 18px;
+  margin: 0 0 6px;
+  line-height: 1.25;
+}
+
+.teaser .excerpt {
+  font-size: 14px;
+}
+
+footer {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 16px;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  text-align: center;
+  color: var(--ink-light);
+}
+
+footer a { color: var(--ink-light); }
+
+/* Article page */
+.article-header {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+}
+
+.article-header h1 {
+  font-size: clamp(26px, 4vw, 38px);
+  line-height: 1.15;
+  margin: 8px 0;
+}
+
+.byline {
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  color: var(--ink-light);
+}
+
+.article-image {
+  width: 100%;
+  height: auto;
+  margin-bottom: 20px;
+}
+
+.article-body {
+  font-size: calc(18px * var(--font-scale));
+  columns: 1;
+}
+
+.article-body p { margin: 0 0 16px; overflow-wrap: break-word; word-break: break-word; }
+
+@media (min-width: 800px) {
+  .article-body { columns: 2; column-gap: 32px; }
+}
+
+.article-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  margin-top: 30px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.article-nav a { color: var(--accent); text-decoration: none; }
+
+.page-indicator {
+  color: var(--ink-light);
+  font-variant-numeric: tabular-nums;
+}
+
+.swipe-hint {
+  text-align: center;
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  color: #999;
+  margin-top: 14px;
+}
+
+.lead.read,
+.teaser.read {
+  opacity: 0.5;
+}
+
+.reader-controls {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  display: flex;
+  gap: 6px;
+  z-index: 20;
+}
+
+.reader-controls button {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Arial, sans-serif;
+  font-size: 14px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.archive-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.archive-list li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+  font-family: Arial, sans-serif;
+}
+
+.archive-date {
+  flex: 1;
+  font-family: Georgia, serif;
+  font-size: 17px;
+}
+
+.archive-list a {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
