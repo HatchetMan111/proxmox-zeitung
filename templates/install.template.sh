@@ -82,7 +82,7 @@ if ! [[ $DISK =~ ^[0-9]+$ ]] || [ "$DISK" -lt 4 ] || [ "$DISK" -gt 4096 ]; then 
 [[ $CT_HOSTNAME =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || die "Ungültiger Hostname '$CT_HOSTNAME' (nur Buchstaben/Ziffern/Bindestrich, max. 63 Zeichen)."
 [[ $STORAGE =~ ^[A-Za-z0-9_.-]+$ ]] || die "Ungültiger Storage-Name '$STORAGE'."
 [[ $BRIDGE =~ ^[A-Za-z0-9_.-]+$ ]] || die "Ungültiger Bridge-Name '$BRIDGE'."
-pvesm status --storage "$STORAGE" >/dev/null 2>&1 || die "Storage '$STORAGE' existiert nicht. Verfügbare Storages: 'pvesm status'"
+pvesm status 2>/dev/null | awk -v s="$STORAGE" 'NR>1 && $1==s {found=1} END {exit !found}' || die "Storage '$STORAGE' existiert nicht. Verfügbare Storages: 'pvesm status'"
 ip link show "$BRIDGE" >/dev/null 2>&1 || die "Netzwerk-Bridge '$BRIDGE' existiert auf diesem Host nicht."
 
 CREATE_CT=1
