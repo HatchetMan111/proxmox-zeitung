@@ -82,7 +82,7 @@ if ! [[ $DISK =~ ^[0-9]+$ ]] || [ "$DISK" -lt 4 ] || [ "$DISK" -gt 4096 ]; then 
 [[ $CT_HOSTNAME =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || die "Ungültiger Hostname '$CT_HOSTNAME' (nur Buchstaben/Ziffern/Bindestrich, max. 63 Zeichen)."
 [[ $STORAGE =~ ^[A-Za-z0-9_.-]+$ ]] || die "Ungültiger Storage-Name '$STORAGE'."
 [[ $BRIDGE =~ ^[A-Za-z0-9_.-]+$ ]] || die "Ungültiger Bridge-Name '$BRIDGE'."
-pvesm status "$STORAGE" >/dev/null 2>&1 || die "Storage '$STORAGE' existiert nicht. Verfügbare Storages: 'pvesm status'"
+pvesm status --storage "$STORAGE" >/dev/null 2>&1 || die "Storage '$STORAGE' existiert nicht. Verfügbare Storages: 'pvesm status'"
 ip link show "$BRIDGE" >/dev/null 2>&1 || die "Netzwerk-Bridge '$BRIDGE' existiert auf diesem Host nicht."
 
 CREATE_CT=1
@@ -104,7 +104,7 @@ case "$CONTINUE" in j|J|y|Y) ;; *) die "Abgebrochen." ;; esac
 ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
 case "$ARCH" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; esac
 TEMPLATE_STORAGE=$(pvesm status --content vztmpl 2>/dev/null | awk 'NR>1 && $1!="" {print $1; exit}')
-[ -n "$TEMPLATE_STORAGE" ] || die "Kein Storage mit Template-Inhalt (vztmpl) gefunden. Mit 'pvesm status -content vztmpl' prüfen."
+[ -n "$TEMPLATE_STORAGE" ] || die "Kein Storage mit Template-Inhalt (vztmpl) gefunden. Mit 'pvesm status --content vztmpl' prüfen."
 
 info "Aktualisiere Vorlagenliste..."
 pveam update >/dev/null 2>&1 || warn "pveam update fehlgeschlagen (Netzwerk?) - versuche es mit der vorhandenen Vorlagenliste."
