@@ -5,80 +5,161 @@
 #  eine taegliche "Zeitung" (Web-App + PDF) generiert.
 #  Ausfuehren auf der Proxmox-Host-Shell:
 #    bash install-newspaper-lxc.sh
+#
+#  GENERIERT aus templates/ + payload/ - nicht direkt editieren,
+#  sondern aendern und `python3 tools/build-scripts.py` laufen lassen.
 # ============================================================
 set -euo pipefail
 
+# Eingaben immer vom Terminal lesen (nicht aus einer Pipe wie `curl | bash`)
+if [ ! -t 0 ]; then
+  if (exec </dev/tty) 2>/dev/null; then
+    exec </dev/tty
+  else
+    echo "WARNUNG: Kein Terminal fuer Eingaben gefunden." >&2
+  fi
+fi
+
+if [ -t 1 ]; then
+  C_OK=$'\033[0;32m'; C_WARN=$'\033[1;33m'; C_ERR=$'\033[0;31m'
+  C_INFO=$'\033[0;36m'; C_RESET=$'\033[0m'
+else
+  C_OK=""; C_WARN=""; C_ERR=""; C_INFO=""; C_RESET=""
+fi
+info() { printf '%s==>%s %s\n' "$C_INFO" "$C_RESET" "$*"; }
+ok()   { printf '%s OK %s %s\n' "$C_OK" "$C_RESET" "$*"; }
+warn() { printf '%s WARNUNG:%s %s\n' "$C_WARN" "$C_RESET" "$*" >&2; }
+die()  { printf '%s FEHLER:%s %s\n' "$C_ERR" "$C_RESET" "$*" >&2; exit 1; }
+
 if ! command -v pct >/dev/null 2>&1; then
-  echo "Dieses Skript muss auf einem Proxmox VE Host ausgefuehrt werden (Befehl 'pct' nicht gefunden)." >&2
-  exit 1
+  die "Dieses Skript muss auf einem Proxmox VE Host ausgefuehrt werden (Befehl 'pct' nicht gefunden)."
 fi
 if [ "$(id -u)" -ne 0 ]; then
-  echo "Bitte als root ausfuehren." >&2
-  exit 1
+  die "Bitte als root ausfuehren."
 fi
+
+STAGE=$(mktemp -d)
+cleanup() { [ -n "${STAGE:-}" ] && rm -rf "$STAGE"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+exec 9>/run/lock/proxmox-zeitung-install.lock
+flock -n 9 || die "Ein anderes Install-Skript läuft bereits (Lock /run/lock/proxmox-zeitung-install.lock)."
+
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
+prompt_input() {
+  local __var="$1" __default="$2" __prompt="$3" __value=""
+  read -rp "$__prompt [$__default]: " __value || true
+  __value=$(trim "$__value")
+  printf -v "$__var" '%s' "${__value:-$__default}"
+}
 
 echo "=== Zeitungs-LXC Installer ==="
 echo ""
 
 DEFAULT_CTID=$(pvesh get /cluster/nextid)
-read -rp "Container-ID [$DEFAULT_CTID]: " CTID
-CTID=${CTID:-$DEFAULT_CTID}
+prompt_input CTID "$DEFAULT_CTID" "Container-ID"
+prompt_input CT_HOSTNAME "zeitung" "Hostname"
+prompt_input STORAGE "local-lvm" "Storage fuer Root-Disk"
+prompt_input BRIDGE "vmbr0" "Netzwerk-Bridge"
+prompt_input RAM 2048 "RAM in MB"
+prompt_input CORES 2 "CPU-Kerne"
+prompt_input DISK 8 "Festplatte in GB"
 
-read -rp "Hostname [zeitung]: " CT_HOSTNAME
-CT_HOSTNAME=${CT_HOSTNAME:-zeitung}
+# ---- Eingabevalidierung (vor jedem Download/Anlegen) ----
+[[ $CTID =~ ^[0-9]+$ ]] || die "Container-ID '$CTID' ist keine Zahl."
+{ [ "$CTID" -ge 100 ] && [ "$CTID" -le 999999999 ]; } || die "Container-ID muss zwischen 100 und 999999999 liegen."
+if ! [[ $RAM =~ ^[0-9]+$ ]] || [ "$RAM" -lt 128 ] || [ "$RAM" -gt 1048576 ]; then die "RAM muss eine Zahl zwischen 128 und 1048576 MB sein."; fi
+if ! [[ $CORES =~ ^[0-9]+$ ]] || [ "$CORES" -lt 1 ] || [ "$CORES" -gt 256 ]; then die "CPU-Kerne muss eine Zahl zwischen 1 und 256 sein."; fi
+if ! [[ $DISK =~ ^[0-9]+$ ]] || [ "$DISK" -lt 4 ] || [ "$DISK" -gt 4096 ]; then die "Festplatte muss eine Zahl zwischen 4 und 4096 GB sein (Anwendung braucht mind. 4 GB)."; fi
+[[ $CT_HOSTNAME =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || die "Ungültiger Hostname '$CT_HOSTNAME' (nur Buchstaben/Ziffern/Bindestrich, max. 63 Zeichen)."
+[[ $STORAGE =~ ^[A-Za-z0-9_.-]+$ ]] || die "Ungültiger Storage-Name '$STORAGE'."
+[[ $BRIDGE =~ ^[A-Za-z0-9_.-]+$ ]] || die "Ungültiger Bridge-Name '$BRIDGE'."
+pvesm status 2>/dev/null | awk -v s="$STORAGE" 'NR>1 && $1==s {found=1} END {exit !found}' || die "Storage '$STORAGE' existiert nicht. Verfügbare Storages: 'pvesm status'"
+ip link show "$BRIDGE" >/dev/null 2>&1 || die "Netzwerk-Bridge '$BRIDGE' existiert auf diesem Host nicht."
 
-read -rp "Storage fuer Root-Disk [local-lvm]: " STORAGE
-STORAGE=${STORAGE:-local-lvm}
-
-read -rp "Netzwerk-Bridge [vmbr0]: " BRIDGE
-BRIDGE=${BRIDGE:-vmbr0}
-
-read -rp "RAM in MB [2048]: " RAM
-RAM=${RAM:-2048}
-
-read -rp "CPU-Kerne [2]: " CORES
-CORES=${CORES:-2}
-
-read -rp "Festplatte in GB [8]: " DISK
-DISK=${DISK:-8}
+CREATE_CT=1
+if pct status "$CTID" >/dev/null 2>&1; then
+  warn "Container $CTID existiert bereits — Erstellung wird übersprungen, die App wird (erneut) installiert."
+  read -rp "Trotzdem in Container $CTID installieren? [j/N]: " CONFIRM || true
+  case "$(trim "${CONFIRM:-}")" in
+    j|J|y|Y) CREATE_CT=0 ;;
+    *) die "Abgebrochen, weil Container $CTID bereits existiert. Andere CTID wählen oder Container vorher löschen (pct destroy $CTID)." ;;
+  esac
+fi
 
 echo ""
-echo "Aktualisiere Vorlagenliste..."
-pveam update >/dev/null 2>&1 || true
-TEMPLATE=$(pveam available --section system 2>/dev/null | grep -o 'debian-12[^ ]*\.tar\.zst' | sort -V | tail -n1)
-if [ -z "$TEMPLATE" ]; then
-  echo "Konnte kein Debian-12-Template finden. Bitte manuell pruefen mit: pveam available" >&2
-  exit 1
+info "Zusammenfassung: CT $CTID ($CT_HOSTNAME), $RAM MB RAM, $CORES Cores, ${DISK} GB auf $STORAGE, Bridge $BRIDGE"
+prompt_input CONTINUE j "Fortfahren? (j/n)"
+case "$CONTINUE" in j|J|y|Y) ;; *) die "Abgebrochen." ;; esac
+
+# ---- Template: Storage mit Template-Inhalt suchen, Debian 12/13, Host-Architektur ----
+ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
+case "$ARCH" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; esac
+TEMPLATE_STORAGE=$(pvesm status --content vztmpl 2>/dev/null | awk 'NR>1 && $1!="" {print $1; exit}')
+[ -n "$TEMPLATE_STORAGE" ] || die "Kein Storage mit Template-Inhalt (vztmpl) gefunden. Mit 'pvesm status --content vztmpl' prüfen."
+
+info "Aktualisiere Vorlagenliste..."
+pveam update >/dev/null 2>&1 || warn "pveam update fehlgeschlagen (Netzwerk?) - versuche es mit der vorhandenen Vorlagenliste."
+TEMPLATE=$(pveam available --section system 2>/dev/null | grep -oE "debian-1[0-9][^ ]*_${ARCH}\\.tar\\.(zst|xz|gz)" | sort -V | tail -n1 || true)
+[ -n "$TEMPLATE" ] || die "Kein Debian-Template für Architektur $ARCH gefunden. Bitte manuell prüfen mit: pveam available --section system"
+if ! pveam list "$TEMPLATE_STORAGE" 2>/dev/null | grep -qF "$TEMPLATE"; then
+  info "Lade Vorlage $TEMPLATE auf Storage $TEMPLATE_STORAGE herunter..."
+  pveam download "$TEMPLATE_STORAGE" "$TEMPLATE" || die "Template-Download fehlgeschlagen (Netzwerk/Storage voll?). Erneut versuchen oder 'pveam download $TEMPLATE_STORAGE $TEMPLATE' manuell ausführen."
 fi
-if ! pveam list local 2>/dev/null | grep -q "$TEMPLATE"; then
-  echo "Lade Vorlage $TEMPLATE herunter..."
-  pveam download local "$TEMPLATE"
+
+if [ "$CREATE_CT" = 1 ]; then
+  # Race-Schutz: ID könnte seit dem Prompt vergeben worden sein
+  if pct status "$CTID" >/dev/null 2>&1; then
+    die "Container-ID $CTID wurde inzwischen vergeben. Skript erneut starten und eine freie ID wählen."
+  fi
+  info "Erstelle Container $CTID ($CT_HOSTNAME)..."
+  pct create "$CTID" "${TEMPLATE_STORAGE}:vztmpl/$TEMPLATE" \
+    --hostname "$CT_HOSTNAME" \
+    --cores "$CORES" \
+    --memory "$RAM" \
+    --swap 512 \
+    --rootfs "${STORAGE}:${DISK}" \
+    --net0 "name=eth0,bridge=${BRIDGE},ip=dhcp" \
+    --unprivileged 1 \
+    --onboot 1 || die "pct create fehlgeschlagen (Storage '$STORAGE' ohne Container-Speicher? Bridge '$BRIDGE'?). Details oben, dann Skript erneut starten."
+  ok "Container $CTID erstellt."
+else
+  info "Container $CTID wird wiederverwendet (Resume)."
 fi
 
-echo "Erstelle Container $CTID ($CT_HOSTNAME)..."
-pct create "$CTID" "local:vztmpl/$TEMPLATE" \
-  --hostname "$CT_HOSTNAME" \
-  --cores "$CORES" \
-  --memory "$RAM" \
-  --swap 512 \
-  --rootfs "${STORAGE}:${DISK}" \
-  --net0 "name=eth0,bridge=${BRIDGE},ip=dhcp" \
-  --unprivileged 1 \
-  --features nesting=1 \
-  --onboot 1
+if [ "$(pct status "$CTID" | awk '{print $2}')" != "running" ]; then
+  info "Starte Container $CTID..."
+  pct start "$CTID" || die "Container $CTID konnte nicht gestartet werden."
+fi
 
-pct start "$CTID"
-
-echo "Warte auf Netzwerk..."
+info "Warte auf Netzwerk und systemd im Container (bis 2 Min)..."
 IP=""
-for i in $(seq 1 30); do
-  IP=$(pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}') || true
-  [ -n "$IP" ] && break
+READY=""
+for _ in $(seq 1 60); do
+  if pct exec "$CTID" -- test -e /run/systemd/system >/dev/null 2>&1; then
+    READY=1
+  fi
+  CANDIDATE_IP=$(pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {print $i; exit}}') || true
+  if [ -n "$CANDIDATE_IP" ]; then IP="$CANDIDATE_IP"; fi
+  [ -n "$READY" ] && [ -n "$IP" ] && break
   sleep 2
 done
+if [ -z "$READY" ]; then
+  warn "systemd meldet sich im Container nicht — Installation wird trotzdem versucht (pct exec braucht laufendes systemd)."
+fi
+if [ -z "$IP" ]; then
+  warn "Keine IP ermittelt (DHCP langsam?). Die Installation läuft weiter; die Adresse findest du später mit: pct exec $CTID -- hostname -I"
+fi
 
-echo "Baue Anwendungspaket..."
-STAGE=$(mktemp -d)
+info "Baue Anwendungspaket..."
 mkdir -p "$STAGE/app/templates" "$STAGE/app/static" "$STAGE/systemd"
 
 cat > "$STAGE/app/main.py" <<'ZEITUNG_FILE_EOF'
@@ -195,7 +276,11 @@ def feeds_add(
     category: str = Form("Allgemein"),
     priority: int = Form(1),
 ):
-    db.add_feed(url.strip(), name.strip(), category.strip() or "Allgemein", priority)
+    url = url.strip()
+    if not generator.url_scheme_allowed(url):
+        db.set_setting("last_status", "Feed nicht hinzugefügt: nur http(s)-URLs mit Host sind erlaubt.")
+        return RedirectResponse("/", status_code=303)
+    db.add_feed(url, name.strip(), category.strip() or "Allgemein", priority)
     return RedirectResponse("/", status_code=303)
 
 
@@ -212,13 +297,15 @@ def feeds_bulk(feeds_text: str = Form(...)):
             continue
         name = parts[1] if len(parts) > 1 else ""
         category = parts[2] if len(parts) > 2 else "Allgemein"
+        if not generator.url_scheme_allowed(url):
+            continue
         try:
             priority = int(parts[3]) if len(parts) > 3 and parts[3] else 1
         except ValueError:
             priority = 1
         db.add_feed(url, name, category or "Allgemein", priority)
         added += 1
-    db.set_setting("last_status", f"{added} Feed(s) importiert.")
+    db.set_setting("last_status", f"{added} Feed(s) importiert (ungültige URLs übersprungen).")
     return RedirectResponse("/", status_code=303)
 
 
@@ -335,6 +422,14 @@ def save_local_unlimited(enabled: str = Form("")):
 
 @app.post("/generate")
 def generate_now():
+    with generator.generation_lock() as acquired:
+        if not acquired:
+            db.set_setting("last_status", "Eine Generierung läuft bereits - bitte kurz warten.")
+            return RedirectResponse("/", status_code=303)
+        return _generate_now_locked()
+
+
+def _generate_now_locked():
     feeds = [dict(f) for f in db.enabled_feeds()]
     if not feeds:
         db.set_setting("last_status", "Keine aktiven Feeds - bitte zuerst einen Feed hinzufügen und anhaken.")
@@ -407,8 +502,10 @@ DB_PATH = Path(__file__).resolve().parent.parent / "data" / "zeitung.db"
 
 def get_conn():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 10000")
+    conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 
@@ -578,10 +675,16 @@ def set_setting(key, value):
 ZEITUNG_FILE_EOF
 cat > "$STAGE/app/generator.py" <<'ZEITUNG_FILE_EOF'
 import html as html_module
+import ipaddress
 import json
+import os
 import re
 import shutil
+import socket
+import urllib.parse
 import urllib.request
+from contextlib import contextmanager
+from fcntl import flock, LOCK_EX, LOCK_NB, LOCK_UN
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -629,6 +732,65 @@ IMAGE_MAX_WIDTH = 1000
 IMAGE_MIN_WIDTH = 200
 IMAGE_MIN_HEIGHT = 150
 IMAGE_TIMEOUT = 8
+FEED_TIMEOUT = 15
+FEED_MAX_BYTES = 5 * 1024 * 1024
+
+
+def url_scheme_allowed(url):
+    """Nur http/https mit Host sind als Feed-/Artikel-URL zulaessig."""
+    try:
+        parts = urllib.parse.urlparse(url or "")
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
+def url_is_public(url):
+    """SSRF-Schutz: nur oeffentlich erreichbare Ziele fetchen.
+
+    Blockiert Loopback/privat/link-local/reserviert. Per Env
+    ZEITUNG_ALLOW_PRIVATE_FEEDS=1 (z. B. selbst gehostete Feeds im LAN)
+    abschaltbar. Redirects auf private Ziele koennen Bibliotheken intern
+    folgen - Restrisiko bei bösartigen Feed-Anbietern bleibt dokumentiert."""
+    if not url_scheme_allowed(url):
+        return False
+    if os.environ.get("ZEITUNG_ALLOW_PRIVATE_FEEDS") == "1":
+        return True
+    host = urllib.parse.urlparse(url).hostname
+    try:
+        ip = ipaddress.ip_address(host)
+        addrs = [ip]
+    except ValueError:
+        try:
+            addrs = [ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
+        except (socket.gaierror, UnicodeError):
+            return False
+    return bool(addrs) and all(
+        not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved or a.is_unspecified)
+        for a in addrs
+    )
+
+
+@contextmanager
+def generation_lock():
+    """Exklusives flock: Timer,〈/generate〉 und manuelle Laeufe duerfen
+    sich nicht gegenseitig Ausgabeverzeichnis/DB ueberschreiben."""
+    lock_dir = BASE_DIR / "data"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_dir / "generate.lock", "w")
+    try:
+        try:
+            flock(fh, LOCK_EX | LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        try:
+            flock(fh, LOCK_UN)
+        except OSError:
+            pass
+        fh.close()
 
 
 def format_date_de(dt: datetime) -> str:
@@ -696,7 +858,16 @@ def fetch_candidates(feeds, max_per_feed=8, local_max_per_feed=None):
         error = None
         parsed = None
         try:
-            parsed = feedparser.parse(feed["url"], request_headers={"User-Agent": USER_AGENT})
+            if not url_is_public(feed["url"]):
+                raise ValueError("Feed-URL blockiert (nicht http/https oder kein öffentliches Ziel)")
+            req = urllib.request.Request(feed["url"], headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=FEED_TIMEOUT) as resp:
+                if not url_is_public(resp.geturl()):
+                    raise ValueError("Feed-Redirect auf nicht-öffentliches Ziel blockiert")
+                raw = resp.read(FEED_MAX_BYTES + 1)
+            if len(raw) > FEED_MAX_BYTES:
+                raise ValueError("Feed zu groß (>5 MB)")
+            parsed = feedparser.parse(raw)
             entries_found = len(parsed.entries)
             if getattr(parsed, "bozo", False) and not parsed.entries:
                 error = str(parsed.get("bozo_exception")) or "Feed konnte nicht gelesen werden"
@@ -756,7 +927,7 @@ def extract_article(candidate, min_chars=200):
     full_text = False
 
     try:
-        downloaded = trafilatura.fetch_url(candidate["link"], config=TRAFILATURA_CONFIG)
+        downloaded = trafilatura.fetch_url(candidate["link"], config=TRAFILATURA_CONFIG) if url_is_public(candidate["link"]) else None
     except Exception:
         downloaded = None
 
@@ -836,9 +1007,13 @@ def download_image(url, out_dir, filename):
     Liefert einen relativen Pfad (z.B. 'images/artikel-1.jpg') oder None."""
     if not url:
         return None
+    if not url_is_public(url):
+        return None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=IMAGE_TIMEOUT) as resp:
+            if not url_is_public(resp.geturl()):
+                return None
             content_type = resp.headers.get("Content-Type", "")
             if not content_type.startswith("image/"):
                 return None
@@ -851,6 +1026,7 @@ def download_image(url, out_dir, filename):
     try:
         from PIL import Image
 
+        Image.MAX_IMAGE_PIXELS = 25_000_000
         img = Image.open(BytesIO(raw))
         img.load()
 
@@ -1122,9 +1298,10 @@ def build_edition(
         print(f"PDF-Erstellung fehlgeschlagen: {e}")
 
     latest_link = OUTPUT_DIR / "latest"
-    if latest_link.is_symlink() or latest_link.exists():
-        latest_link.unlink()
-    latest_link.symlink_to(out_dir.name)
+    tmp_link = OUTPUT_DIR / f".latest.tmp.{os.getpid()}"
+    tmp_link.unlink(missing_ok=True)
+    tmp_link.symlink_to(out_dir.name)
+    os.replace(tmp_link, latest_link)
 
     return {
         "date": edition_date,
@@ -1142,7 +1319,7 @@ CURATED_FEEDS = {
     "Politik": [
         ("Tagesschau", "https://www.tagesschau.de/xml/rss2"),
         ("n-tv Politik", "https://www.n-tv.de/politik/rss"),
-        ("BBC World News (EN)", "http://feeds.bbci.co.uk/news/world/rss.xml"),
+        ("BBC World News (EN)", "https://feeds.bbci.co.uk/news/world/rss.xml"),
     ],
     "Wirtschaft": [
         ("Handelsblatt Finanzen", "https://www.handelsblatt.com/contentexport/feed/finanzen"),
@@ -1212,7 +1389,6 @@ def local_news_feed_url(place: str) -> str:
     Ergebnisse, gerade bei Orten mit generischen Namensbestandteilen wie 'Bad'."""
     query = urllib.parse.quote(place.replace(" ", "-"))
     return f"https://news.google.com/rss/search?q={query}&hl=de&gl=DE&ceid=DE:de"
-
 ZEITUNG_FILE_EOF
 cat > "$STAGE/app/run_generate.py" <<'ZEITUNG_FILE_EOF'
 import json
@@ -1251,6 +1427,14 @@ def get_local_unlimited():
 
 
 if __name__ == "__main__":
+    with generator.generation_lock() as acquired:
+        if not acquired:
+            print("Generierung läuft bereits (Timer/Web) - breche ab.")
+            sys.exit(0)
+        _main_locked()
+
+
+def _main_locked():
     db.init_db()
 
     # Dieses Skript laeuft zweimal taeglich (Haupttermin + Wiederholung, siehe
@@ -2722,10 +2906,17 @@ After=network.target
 
 [Service]
 Type=simple
+User=zeitung
+Group=zeitung
 WorkingDirectory=/opt/zeitung/app
 ExecStart=/opt/zeitung/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8080
 Restart=always
 RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/zeitung/data /opt/zeitung/output
 
 [Install]
 WantedBy=multi-user.target
@@ -2736,8 +2927,16 @@ Description=Erstellt die taegliche Zeitungsausgabe aus den aktiven RSS-Feeds
 
 [Service]
 Type=oneshot
+User=zeitung
+Group=zeitung
 WorkingDirectory=/opt/zeitung/app
 ExecStart=/opt/zeitung/venv/bin/python /opt/zeitung/app/run_generate.py
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/zeitung/data /opt/zeitung/output
 ZEITUNG_FILE_EOF
 cat > "$STAGE/systemd/zeitung-generate.timer" <<'ZEITUNG_FILE_EOF'
 [Unit]
@@ -2755,21 +2954,27 @@ cat > "$STAGE/container-install.sh" <<'ZEITUNG_FILE_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "[1/4] Installiere Systempakete..."
-apt-get update -y
+echo "[1/5] Installiere Systempakete..."
+apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
   python3 python3-venv python3-pip python3-dev build-essential \
   libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2 \
-  libgdk-pixbuf-2.0-0 libffi-dev shared-mime-info fonts-dejavu-core fonts-liberation2 >/dev/null
+  libgdk-pixbuf-2.0-0 libffi-dev shared-mime-info fonts-dejavu-core fonts-liberation2
 
-echo "[2/4] Erstelle Python-Umgebung..."
-python3 -m venv /opt/zeitung/venv
-/opt/zeitung/venv/bin/pip install --upgrade pip -q
-/opt/zeitung/venv/bin/pip install -q -r /opt/zeitung/app/requirements.txt
-
+echo "[2/5] Erstelle Python-Umgebung und Systembenutzer..."
+if ! id zeitung >/dev/null 2>&1; then
+  useradd --system --user-group --home-dir /opt/zeitung --no-create-home \
+    --shell /usr/sbin/nologin zeitung
+fi
 mkdir -p /opt/zeitung/data /opt/zeitung/output
+python3 -m venv /opt/zeitung/venv
+/opt/zeitung/venv/bin/pip install -r /opt/zeitung/app/requirements.txt
 
-echo "[3/4] Richte systemd-Dienste ein..."
+echo "[3/5] Rechte setzen..."
+chown -R zeitung:zeitung /opt/zeitung/data /opt/zeitung/output
+chmod 755 /opt/zeitung /opt/zeitung/app /opt/zeitung/venv
+
+echo "[4/5] Richte systemd-Dienste ein..."
 cp /opt/zeitung/systemd/zeitung-web.service /etc/systemd/system/
 cp /opt/zeitung/systemd/zeitung-generate.service /etc/systemd/system/
 cp /opt/zeitung/systemd/zeitung-generate.timer /etc/systemd/system/
@@ -2777,25 +2982,54 @@ systemctl daemon-reload
 systemctl enable --now zeitung-web.service
 systemctl enable --now zeitung-generate.timer
 
-echo "[4/4] Fertig."
+echo "[5/5] Warte auf Web-Dienst (Port 8080)..."
+for _ in $(seq 1 30); do
+  if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2)" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
+if ! systemctl is-active --quiet zeitung-web.service; then
+  echo "FEHLER: zeitung-web.service laeuft nicht. Details: journalctl -u zeitung-web -n 50" >&2
+  exit 1
+fi
+if ! python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)" >/dev/null 2>&1; then
+  echo "FEHLER: Web-App antwortet nicht auf Port 8080. Details: journalctl -u zeitung-web -n 50" >&2
+  exit 1
+fi
+
+echo "[5/5] Fertig."
 IP=$(hostname -I | awk '{print $1}')
 echo ""
 echo "Zeitungs-Verwaltung erreichbar unter: http://$IP:8080"
 echo "Dort RSS-Feeds eintragen/anhaken - die erste Ausgabe kannst du sofort"
 echo "per Knopfdruck erstellen. Danach laeuft es taeglich um 05:30 Uhr automatisch."
+echo "Hinweis: Die Web-Oberflaeche hat keine Authentifizierung - nur im eigenen LAN nutzen."
 ZEITUNG_FILE_EOF
 
 tar czf "$STAGE/zeitung-src.tar.gz" -C "$STAGE" app systemd container-install.sh
 
-echo "Uebertrage Dateien in den Container..."
-pct push "$CTID" "$STAGE/zeitung-src.tar.gz" /root/zeitung-src.tar.gz
+info "Übertrage Dateien in den Container..."
+pct push "$CTID" "$STAGE/zeitung-src.tar.gz" /root/zeitung-src.tar.gz \
+  || die "pct push nach Container $CTID fehlgeschlagen. Läuft der Container? 'pct status $CTID' prüfen, dann Skript erneut starten (Resume)."
 
-pct exec "$CTID" -- bash -c "mkdir -p /opt/zeitung && tar xzf /root/zeitung-src.tar.gz -C /opt/zeitung && bash /opt/zeitung/container-install.sh"
+info "Installiere Anwendung im Container (dauert einige Minuten)..."
+pct exec "$CTID" -- bash -c "mkdir -p /opt/zeitung && tar xzf /root/zeitung-src.tar.gz -C /opt/zeitung && bash /opt/zeitung/container-install.sh" \
+  || die "Container-Installation fehlgeschlagen. Der Container $CTID existiert weiter; Skript erneut starten um fortzusetzen (Resume), Details: pct enter $CTID und 'journalctl -x' im Container."
 
-rm -rf "$STAGE"
+IP=$(pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {print $i; exit}}') || true
 
 echo ""
 echo "================================================"
-echo " Fertig!"
-echo " Zeitungs-Verwaltung: http://${IP:-<IP-des-Containers>}:8080"
+ok "Fertig!"
+echo " Container-ID : $CTID ($CT_HOSTNAME)"
+echo " Ressourcen   : $RAM MB RAM, $CORES Cores, ${DISK} GB auf $STORAGE"
+echo " Verwaltung   : http://${IP:-<IP-des-Containers>}:8080"
+echo ""
+echo " Nächste Schritte:"
+echo "  1. URL oben im Browser öffnen, RSS-Feeds eintragen/anhaken."
+echo "  2. 'Zeitung jetzt erstellen' klicken - danach täglich 05:30 Uhr automatisch."
+echo "  3. Updates: 'bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/proxmox-zeitung/main/update-newspaper-lxc.sh)\"'"
+echo "  Konsole im Container: pct enter $CTID   |   Logs: pct exec $CTID -- journalctl -u zeitung-web -n 50"
+echo "  Hinweis: Web-Oberfläche ohne Authentifizierung - nur im eigenen LAN nutzen, nicht ins Internet exponieren."
 echo "================================================"

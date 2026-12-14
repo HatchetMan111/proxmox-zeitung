@@ -1,0 +1,15 @@
+[Unit]
+Description=Erstellt die taegliche Zeitungsausgabe aus den aktiven RSS-Feeds
+
+[Service]
+Type=oneshot
+User=zeitung
+Group=zeitung
+WorkingDirectory=/opt/zeitung/app
+ExecStart=/opt/zeitung/venv/bin/python /opt/zeitung/app/run_generate.py
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/zeitung/data /opt/zeitung/output

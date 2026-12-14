@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head_extra.html" %}
+<title>Archiv – LichtValleyZeitung</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="masthead">
+  <h1><a href="/lesen">LichtValleyZeitung</a></h1>
+  <div class="masthead-sub">Archiv</div>
+</header>
+
+<main>
+  {% if dates %}
+  <ul class="archive-list">
+    {% for d in dates %}
+    <li>
+      <span class="archive-date">{{ d }}</span>
+      <a href="/zeitung/{{ d }}/">Lesen</a>
+      <a href="/zeitung/{{ d }}/zeitung.pdf">PDF</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>Noch keine archivierten Ausgaben vorhanden.</p>
+  {% endif %}
+</main>
+
+<footer>
+  <a href="/lesen">Aktuelle Ausgabe</a> · <a href="/">Zur Verwaltung</a>
+</footer>
+{% include "_reader_controls.html" %}
+</body>
+</html>

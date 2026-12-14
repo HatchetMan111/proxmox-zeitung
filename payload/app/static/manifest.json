@@ -1,0 +1,13 @@
+{
+  "name": "LichtValleyZeitung",
+  "short_name": "LVZeitung",
+  "start_url": "/lesen",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#e9e7e1",
+  "theme_color": "#7a1f1f",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

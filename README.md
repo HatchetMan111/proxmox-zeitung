@@ -15,12 +15,44 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/proxmox-ze
 ```
 
 Das Skript fragt nach Container-ID, Hostname, Storage, Netzwerk-Bridge,
-RAM/CPU/Disk (überall sind Standardwerte per Enter übernehmbar), erstellt
-dann einen Debian-12-LXC, installiert alle Abhängigkeiten und richtet zwei
-systemd-Dienste ein. Am Ende zeigt es dir die Adresse der Verwaltungsseite,
-z.B. `http://192.168.1.50:8080`.
+RAM/CPU/Disk (überall sind Standardwerte per Enter übernehmbar; alle Eingaben
+werden vor dem Anlegen validiert), erstellt dann einen Debian-12/13-LXC
+(je nach Proxmox-VE-Version), installiert alle Abhängigkeiten und richtet
+die systemd-Dienste ein. Am Ende zeigt es dir eine Zusammenfassung mit
+Container-ID, Ressourcen und der Adresse der Verwaltungsseite,
+z.B. `http://192.168.1.50:8080`. Bricht die Installation ab, lässt sie sich
+durch erneutes Ausführen desselben Skripts fortsetzen (Resume).
+
+Voraussetzungen: Proxmox VE 8 oder 9.
 
 Dauer: ca. 3–6 Minuten, je nach Internetverbindung des Proxmox-Hosts.
+
+## Update
+
+Auf der Proxmox-Host-Shell:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/proxmox-zeitung/main/update-newspaper-lxc.sh)"
+```
+
+Das Update fragt die Container-ID ab, prüft, ob es der Zeitungs-Container
+ist und ob er läuft, sichert dann App + Datenbank nach
+`/opt/zeitung/backups/update-<Zeitstempel>/` im Container, spielt die neue
+Version ein, prüft die Erreichbarkeit auf Port 8080 und stellt bei einem
+Fehler automatisch den vorherigen Stand wieder her. Feeds und Ausgaben
+bleiben erhalten.
+
+## Sicherheitshinweise
+
+- Die Web-Oberfläche (Port 8080) hat **keine Authentifizierung** — nur im
+  eigenen LAN betreiben, niemals ins Internet exponieren/weiterleiten.
+- Der Web-Dienst läuft als eigener Systembenutzer `zeitung` (nicht root)
+  mit systemd-Härtung.
+- Feed-/Artikel-URLs auf private/loopback Ziele (z. B. `169.254.169.254`,
+  FritzBox-Admin) werden aus SSRF-Schutzgründen nicht abgerufen. Wer
+  bewusst selbst gehostete Feeds im LAN einbinden will, setzt in
+  `zeitung-web.service`/`zeitung-generate.service`:
+  `Environment=ZEITUNG_ALLOW_PRIVATE_FEEDS=1`.
 
 ## Benutzung
 
@@ -70,3 +102,18 @@ dem vollständigen Artikel.
   `output/latest` zeigt auf die aktuelle
 - `zeitung-web.service` – liefert die Verwaltungsseite & Zeitung auf Port 8080
 - `zeitung-generate.timer` / `.service` – tägliche automatische Erstellung
+
+## Entwicklung
+
+Die beiden ausführbaren Scripte sind **generiert** — die Anwendung liegt nur
+einmal unter `payload/`, die Host-Skripthüllen unter `templates/`. Nach
+Änderungen dort:
+
+```bash
+python3 tools/build-scripts.py          # Scripte neu erzeugen
+python3 tools/build-scripts.py --check  # prüfen, ob die Scripte aktuell sind
+shellcheck install-newspaper-lxc.sh update-newspaper-lxc.sh
+```
+
+Die generierten Ein-Datei-Scripte (für `curl | bash`) bitte nicht direkt
+editieren.
